@@ -659,11 +659,13 @@ function chooseShooter(state, tactic) {
   const candidates = state.onCourt.map((id) => state.players[id]).filter((player) => !player.fouledOut);
   return weightedPick(candidates.map((player) => {
     let score = attrs.reduce((sum, attr) => sum + (player[attr] || player.ovr || 60), 0) / attrs.length;
-    if (tactic === "王牌单打" && player.is_featured) score += 24;
+    if (isCorePlayer(player)) score += 18;
+    if (player.is_featured) score += 16;
+    if (tactic === "王牌单打" && isCorePlayer(player)) score += 30;
     if (state.focusPlayerId === player.player_id) score += 22;
     if (state.instructions?.[player.player_id] === "降低出手") score -= 22;
     if (state.instructions?.[player.player_id] === "重点保护") score -= 10;
-    if (tactic === "双核联动" && player.is_featured) score += 18;
+    if (tactic === "双核联动" && isCorePlayer(player)) score += 22;
     if (tactic === "低位强攻" && ["PF", "C"].includes(player.position)) score += 14;
     if (tactic === "外线炮轰" && ["PG", "SG", "SF"].includes(player.position)) score += 10;
     score *= clamp(player.staminaNow / 85, 0.55, 1.1);
@@ -838,23 +840,23 @@ function updateExecution(state, opponent) {
 function updateStamina(state) {
   const cost = tacticCost(state.offense) + tacticCost(state.defense) * 0.45;
   const repeat = state.tacticUse[state.offense] || 0;
-  const adjustedCost = cost * (repeat >= 3 ? 1.1 : 1);
+  const adjustedCost = cost * (repeat >= 3 ? 1.06 : 1);
   Object.values(state.players).forEach((player) => {
     if (state.onCourt.includes(player.player_id) && !player.fouledOut) {
-      player.staminaNow = clamp(player.staminaNow - adjustedCost + player.stamina * 0.006, 18, 100);
-      if (player.name.includes("三井")) player.staminaNow = clamp(player.staminaNow - 1, 18, 100);
+      player.staminaNow = clamp(player.staminaNow - adjustedCost + player.stamina * 0.012, 18, 100);
+      if (player.name.includes("三井")) player.staminaNow = clamp(player.staminaNow - 0.28, 18, 100);
     } else if (!player.fouledOut) {
-      player.staminaNow = clamp(player.staminaNow + 3, 18, 100);
+      player.staminaNow = clamp(player.staminaNow + 2.2, 18, 100);
     }
     if (player.skillCooldown > 0) player.skillCooldown -= 1;
   });
 }
 
 function tacticCost(name) {
-  if (["高速跑轰", "全场紧逼"].includes(name)) return 4;
-  if (["王牌单打", "全员跑动", "外线炮轰", "快攻反击"].includes(name)) return 3.3;
-  if (["耐心传导", "收缩护筐", "篮板保护", "安全退防"].includes(name)) return 2;
-  return 2.6;
+  if (["高速跑轰", "全场紧逼"].includes(name)) return 1.72;
+  if (["王牌单打", "全员跑动", "外线炮轰", "快攻反击"].includes(name)) return 1.42;
+  if (["耐心传导", "收缩护筐", "篮板保护", "安全退防"].includes(name)) return 0.88;
+  return 1.15;
 }
 
 function quarterRest(state, recovery = 6) {
@@ -1001,12 +1003,24 @@ function addPoints(game, side, player, points) {
 }
 
 function addLog(game, type, text) {
-  const entry = { id: `${Date.now()}-${Math.random()}`, type, text };
+  const entry = { id: `${Date.now()}-${Math.random()}`, type, text, score: `${game.homeScore}-${game.awayScore}`, node: game.node, periodLabel: game.periodLabel };
   game.log.push(entry);
-  game.keyEvents.push(entry);
+  if (isKeyEvent(type, text, game)) game.keyEvents.push(entry);
   game.latestEvent = text;
   if (game.log.length > 180) game.log.shift();
-  if (game.keyEvents.length > 14) game.keyEvents.shift();
+  if (game.keyEvents.length > 18) game.keyEvents.shift();
+}
+
+function isKeyEvent(type, text, game) {
+  if (["skill", "block", "summary"].includes(type)) return true;
+  if (type === "score") {
+    const coreNamed = [...CORE_NAMES].some((name) => text.includes(name));
+    const closeGame = Math.abs(game.homeScore - game.awayScore) <= 6;
+    const late = game.nodeInPeriod >= Math.max(15, game.periodLength - 3);
+    return coreNamed || closeGame || late;
+  }
+  if (type === "foul" && /3犯|4犯|五犯|团队犯规|战术犯规|加罚|罚球/.test(text)) return true;
+  return false;
 }
 
 function pickMvp(game) {
@@ -1033,10 +1047,23 @@ function compressGame(game) {
     awayQuarters: game.awayPeriods || game.awayQuarters,
     winnerId: game.winnerId,
     mvp: game.mvp || pickMvp(game),
-    keyEvents: game.keyEvents,
+    keyEvents: pickKeyEvents(game.keyEvents, game.log),
     log: game.log.slice(-24),
     playerStats: game.playerStats
   };
+}
+
+function pickKeyEvents(keyEvents, log) {
+  const merged = [...keyEvents];
+  if (log.length) merged.push(log[log.length - 1]);
+  const seen = new Set();
+  return merged
+    .filter((event) => {
+      if (seen.has(event.id)) return false;
+      seen.add(event.id);
+      return true;
+    })
+    .slice(-10);
 }
 
 export function finishActiveGameAndRound(state, teamsById, commentary) {

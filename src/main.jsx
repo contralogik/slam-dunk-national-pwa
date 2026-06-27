@@ -66,6 +66,7 @@ function App() {
   const [introDone, setIntroDone] = useState(false);
   const [showCoachPanel, setShowCoachPanel] = useState(false);
   const [showDataPanel, setShowDataPanel] = useState(false);
+  const [bgmEnabled, setBgmEnabled] = useState(false);
 
   useEffect(() => {
     Promise.all([
@@ -96,6 +97,10 @@ function App() {
   }, []);
 
   useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+  }, [tournamentState?.currentScreen]);
+
+  useEffect(() => {
     if (!playing || !tournamentState?.activeGameState || tournamentState.activeGameState.finished) return undefined;
     const timer = window.setTimeout(() => {
       setTournamentState((current) => {
@@ -120,6 +125,7 @@ function App() {
     const next = createTournamentState(data.teams, teamId);
     setTournamentState(next);
     setIntroDone(true);
+    setBgmEnabled(true);
   }
 
   function updateState(patch) {
@@ -146,6 +152,8 @@ function App() {
   }
 
   function go(screen) {
+    setShowCoachPanel(false);
+    setShowDataPanel(false);
     setTournamentState((current) => current ? { ...current, currentScreen: screen } : current);
   }
 
@@ -156,6 +164,7 @@ function App() {
     setShowReset(false);
     setShowCoachPanel(false);
     setShowDataPanel(false);
+    setBgmEnabled(false);
     setIntroDone(false);
   }
 
@@ -205,10 +214,12 @@ function App() {
 
   const selectedTeam = maps.teamsById[tournamentState.selectedTeamId];
   const opponent = getNextOpponent(tournamentState, maps.teamsById);
-  const screen = tournamentState.currentScreen || "tournament";
+  const allowedScreens = new Set(["tournament", "pregame", "match", "halftime", "postgame", "ending"]);
+  const screen = allowedScreens.has(tournamentState.currentScreen) ? tournamentState.currentScreen : "tournament";
 
   return (
     <Shell wide={["match", "tournament", "halftime", "ending"].includes(screen)}>
+      <BgmPlayer enabled={bgmEnabled} onToggle={() => setBgmEnabled((value) => !value)} />
       {screen === "tournament" && (
         <TournamentCenter
           state={tournamentState}
@@ -322,6 +333,47 @@ function Shell({ children, wide }) {
   );
 }
 
+const BGM_TRACKS = [
+  "audio/track-1.ogg",
+  "audio/track-2.ogg",
+  "audio/track-3.ogg",
+  "audio/track-4.ogg",
+  "audio/track-5.ogg"
+];
+
+function BgmPlayer({ enabled, onToggle }) {
+  const [trackIndex, setTrackIndex] = useState(0);
+  const [blocked, setBlocked] = useState(false);
+  const audioRef = React.useRef(null);
+  const src = `${import.meta.env.BASE_URL}${BGM_TRACKS[trackIndex]}`;
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.volume = 0.38;
+    if (enabled) {
+      audio.play().then(() => setBlocked(false)).catch(() => setBlocked(true));
+    } else {
+      audio.pause();
+    }
+  }, [enabled, src]);
+
+  return (
+    <div className="bgm-widget">
+      <audio
+        ref={audioRef}
+        src={src}
+        preload="none"
+        onEnded={() => setTrackIndex((value) => (value + 1) % BGM_TRACKS.length)}
+      />
+      <button className={`ghost-btn ${enabled ? "is-on" : ""}`} onClick={onToggle}>
+        音乐{enabled ? "开" : "关"}
+      </button>
+      {blocked && <small>点一下开启</small>}
+    </div>
+  );
+}
+
 function OpeningIntro({ onSkip }) {
   return (
     <section className="screen intro-screen" onClick={onSkip}>
@@ -403,7 +455,7 @@ function TournamentCenter({ state, data, maps, selectedTeam, opponent, showReset
         <BracketPanel state={state} maps={maps} />
         <TeamOverviewPanel team={selectedTeam} state={state} maps={maps} />
         <PlayerDatabasePanel teams={data.teams} state={state} maps={maps} />
-        <ResultsPanel results={lastRoundResults} maps={maps} />
+        <ResultsPanel results={lastRoundResults} maps={maps} state={state} />
         <Leaderboards state={state} selectedTeamId={state.selectedTeamId} defaultOpen />
       </div>
     </section>
@@ -552,7 +604,7 @@ function PlayerDatabasePanel({ teams, state, maps }) {
   );
 }
 
-function ResultsPanel({ results, maps }) {
+function ResultsPanel({ results, maps, state }) {
   return (
     <section className="primary-panel">
       <div className="panel-title"><History size={16} /> 其他场次结果</div>
@@ -561,7 +613,7 @@ function ResultsPanel({ results, maps }) {
         {results.map((result) => (
           <details className="result-detail" key={result.gameId}>
             <summary>{maps.teamsById[result.homeId].team} {result.homeScore}-{result.awayScore} {maps.teamsById[result.awayId].team}</summary>
-            <BoxScore result={result} maps={maps} />
+            <BoxScore result={result} maps={maps} state={state} />
           </details>
         ))}
       </div>
@@ -728,10 +780,16 @@ function CoachTipCard({ tip }) {
 
 function RosterColumn({ title, team, teamState, game, state, maps, side, canCoach, onSub, onInstruction }) {
   const bench = team.players.filter((player) => !teamState.onCourt.includes(player.player_id) && !teamState.players[player.player_id]?.fouledOut);
+  const focusId = teamState.pendingSettings?.focusPlayerId || teamState.focusPlayerId;
+  const focusName = focusId ? teamState.players[focusId]?.name : "未指定";
+  const activeOffense = teamState.pendingSettings?.offense || teamState.offense;
+  const activeDefense = teamState.pendingSettings?.defense || teamState.defense;
+  const activeFoul = teamState.pendingSettings?.foulStrategy || teamState.foulStrategy || "正常防守";
   return (
     <aside className="roster-column">
       <h2>{title}</h2>
-      <div className="team-status-line">战术 {teamState.offense} · 执行 {teamState.execution} · 士气 {teamState.morale}</div>
+      <div className="team-status-line">进攻 {activeOffense} · 防守 {activeDefense} · 犯规 {activeFoul} · 主攻 {focusName}</div>
+      <div className="team-status-line">执行 {teamState.execution} · 士气 {teamState.morale} · 平均体力 {teamState.avgStamina}</div>
       {teamState.onCourt.map((playerId) => {
         const live = teamState.players[playerId];
         return (
@@ -821,6 +879,12 @@ function CoachPanel({ state, data, maps, onClose, onSub, onLiveSettings, onTalk 
   const bench = team.players.filter((player) => !teamState.onCourt.includes(player.player_id) && !teamState.players[player.player_id]?.fouledOut);
   const offenseTactics = data.tactics.filter((tactic) => tactic.category === "进攻");
   const defenseTactics = data.tactics.filter((tactic) => tactic.category === "防守");
+  const pending = teamState.pendingSettings || {};
+  const currentOffense = pending.offense || teamState.offense;
+  const currentDefense = pending.defense || teamState.defense;
+  const currentFoulStrategy = pending.foulStrategy || teamState.foulStrategy || "正常防守";
+  const currentFocusId = pending.focusPlayerId || teamState.focusPlayerId;
+  const currentFocusName = currentFocusId ? teamState.players[currentFocusId]?.name : "";
   const tabs = ["换人", "进攻战术", "防守战术", "喊话", "犯规策略", "主攻点"];
   return (
     <div className="modal-backdrop">
@@ -829,6 +893,12 @@ function CoachPanel({ state, data, maps, onClose, onSub, onLiveSettings, onTalk 
           <strong>暂停调整</strong>
           <button className="ghost-btn" onClick={onClose}>返回</button>
         </header>
+        <div className="coach-current-line">
+          <span>进攻：<b>{currentOffense}</b></span>
+          <span>防守：<b>{currentDefense}</b></span>
+          <span>犯规：<b>{currentFoulStrategy}</b></span>
+          <span>主攻：<b>{currentFocusName || "未指定"}</b></span>
+        </div>
         <div className="tab-row">{tabs.map((item) => <button className={tab === item ? "active" : ""} key={item} onClick={() => setTab(item)}>{item}</button>)}</div>
         {tab === "换人" && (
           <div className="coach-grid">
@@ -843,11 +913,11 @@ function CoachPanel({ state, data, maps, onClose, onSub, onLiveSettings, onTalk 
             <button className="primary-btn full" disabled={!outId || !inId} onClick={() => { onSub(playerSide, outId, inId); setOutId(""); setInId(""); }}>确认换人</button>
           </div>
         )}
-        {tab === "进攻战术" && <TacticCardGrid tactics={offenseTactics} team={team} opponent={opponent} onPick={(offense) => onLiveSettings({ offense })} />}
-        {tab === "防守战术" && <TacticCardGrid tactics={defenseTactics} team={team} opponent={opponent} onPick={(defense) => onLiveSettings({ defense })} />}
+        {tab === "进攻战术" && <TacticCardGrid tactics={offenseTactics} team={team} opponent={opponent} selected={currentOffense} onPick={(offense) => onLiveSettings({ offense })} />}
+        {tab === "防守战术" && <TacticCardGrid tactics={defenseTactics} team={team} opponent={opponent} selected={currentDefense} onPick={(defense) => onLiveSettings({ defense })} />}
         {tab === "喊话" && <ChoiceGrid items={["鼓励全队", "冷静下来", "加强防守", "保护犯规球员", "提速冲击"]} onPick={onTalk} />}
-        {tab === "犯规策略" && <ChoiceGrid items={["正常防守", "保守防守", "强硬防守", "最后两分钟战术犯规"]} onPick={(foulStrategy) => onLiveSettings({ foulStrategy })} />}
-        {tab === "主攻点" && <ChoiceGrid items={teamState.onCourt.map((id) => teamState.players[id].name)} onPick={(name) => {
+        {tab === "犯规策略" && <ChoiceGrid items={["正常防守", "保守防守", "强硬防守", "最后两分钟战术犯规"]} selected={currentFoulStrategy} onPick={(foulStrategy) => onLiveSettings({ foulStrategy })} />}
+        {tab === "主攻点" && <ChoiceGrid items={teamState.onCourt.map((id) => teamState.players[id].name)} selected={currentFocusName} onPick={(name) => {
           const player = Object.values(teamState.players).find((item) => item.name === name);
           if (player) onLiveSettings({ focusPlayerId: player.player_id });
         }} />}
@@ -857,13 +927,13 @@ function CoachPanel({ state, data, maps, onClose, onSub, onLiveSettings, onTalk 
   );
 }
 
-function TacticCardGrid({ tactics, team, opponent, onPick }) {
+function TacticCardGrid({ tactics, team, opponent, selected, onPick }) {
   return (
     <div className="tactic-card-grid">
       {tactics.map((tactic) => {
         const advice = getTacticAdvice(team, opponent, tactic);
         return (
-          <button className="choice-card tactic-choice-card" key={tactic.tactic_id} onClick={() => onPick(tactic.name)}>
+          <button className={`choice-card tactic-choice-card ${selected === tactic.name ? "selected" : ""}`} key={tactic.tactic_id} onClick={() => onPick(tactic.name)}>
             <strong>{tactic.name}</strong>
             <small>契合度 {advice.fit} · 推荐 {advice.recommendation}</small>
             <small>体力消耗 {advice.staminaCost} · 失误风险 {advice.turnoverRisk}</small>
@@ -876,8 +946,8 @@ function TacticCardGrid({ tactics, team, opponent, onPick }) {
   );
 }
 
-function ChoiceGrid({ items, onPick }) {
-  return <div className="choice-grid">{items.map((item) => <button className="choice-card" key={item} onClick={() => onPick(item)}>{item}</button>)}</div>;
+function ChoiceGrid({ items, selected, onPick }) {
+  return <div className="choice-grid">{items.map((item) => <button className={`choice-card ${selected === item ? "selected" : ""}`} key={item} onClick={() => onPick(item)}>{item}</button>)}</div>;
 }
 
 function LiveDataPanel({ state, maps, onClose }) {
@@ -957,7 +1027,6 @@ function EndingSummary({ state, maps, onReset, onCenter }) {
 
 function Postgame({ state, maps, data, onNext, onCenter }) {
   const result = state.gameResults[state.postGameId] || state.gameResults[state.lastRoundGameIds[0]];
-  const otherResults = state.lastRoundGameIds.map((id) => state.gameResults[id]).filter((item) => item && item.gameId !== result?.gameId);
   return (
     <section className="screen postgame-screen">
       <Header title="赛后统计" subtitle={state.currentPhase.label} />
@@ -983,16 +1052,12 @@ function Postgame({ state, maps, data, onNext, onCenter }) {
             <BoxScore result={result} maps={maps} state={state} />
           </section>
           <section className="primary-panel">
-            <div className="panel-title"><History size={16} /> 同轮其他场次</div>
-            {otherResults.map((item) => (
-              <details className="result-detail" key={item.gameId}>
-                <summary>{maps.teamsById[item.homeId].team} {item.homeScore}-{item.awayScore} {maps.teamsById[item.awayId].team}</summary>
-                <BoxScore result={item} maps={maps} state={state} />
-              </details>
-            ))}
+            <div className="panel-title"><History size={16} /> 赛事中心已更新</div>
+            <p className="muted">同轮其他场次、小组积分和球员排行榜已经自动写入赛事中心，可返回后集中查看。</p>
+            <div className="row-actions">
+              <button className="ghost-btn" onClick={onCenter}>查看赛事中心</button>
+            </div>
           </section>
-          <GroupsPanel state={state} maps={maps} />
-          <Leaderboards state={state} selectedTeamId={state.selectedTeamId} defaultOpen />
         </div>
       )}
       <div className="row-actions sticky-action">
@@ -1105,7 +1170,7 @@ function PlayerCard({ player, team, state, maps, game, live, context, onAction, 
 }
 
 function PlayerDetail({ player, team, state, maps, game, live, result, context }) {
-  const totals = getPlayerTotal(state, player.player_id);
+  const totals = state ? getPlayerTotal(state, player.player_id) : { games: 0, stats: emptyStats() };
   const currentStats = game ? getGamePlayerStats(game, player.player_id) : result ? getGamePlayerStats(result, player.player_id) : emptyStats();
   const skills = (player.skill_ids || []).map((id) => maps.skillsById[id]).filter(Boolean);
   return (

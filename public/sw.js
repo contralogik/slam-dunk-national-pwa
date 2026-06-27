@@ -1,4 +1,4 @@
-const CACHE_NAME = "slam-dunk-national-v1";
+const CACHE_NAME = "slam-dunk-national-v2";
 const ASSETS = [
   "./",
   "./index.html",
