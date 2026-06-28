@@ -377,8 +377,8 @@ function BgmPlayer({ enabled, onToggle }) {
 function OpeningIntro({ onSkip }) {
   return (
     <section className="screen intro-screen" onClick={onSkip}>
+      <img className="intro-cover" src="./images/cover.png" alt="灌篮高手全国制霸开场封面" />
       <div className="intro-copy">
-        <Trophy size={42} />
         <p>全国大赛的哨声即将吹响。</p>
         <p>十六支球队齐聚赛场，王者、黑马、天才与挑战者都站在同一条起跑线上。</p>
         <p>你将作为主教练接管其中一支球队，安排阵容，制定战术，在每一次暂停、每一次换人、每一次关键球中决定命运。</p>

@@ -170,30 +170,38 @@ export function createTournamentState(teams, selectedTeamId) {
 
 function buildTournamentGroups(teams) {
   const groupIds = ["A", "B", "C", "D"];
-  const seedIds = ["SAN", "AIW", "KAI", "MEI"];
-  const groups = seedIds.map((teamId, index) => ({
-    id: groupIds[index],
-    name: `${groupIds[index]}组`,
-    teamIds: [teamId]
+  const groups = groupIds.map((groupId) => ({
+    id: groupId,
+    name: `${groupId}组`,
+    teamIds: []
   }));
-  const tierOrder = ["S", "A", "B", "C", "D"];
-  const restByTier = teams
-    .filter((team) => !seedIds.includes(team.team_id))
-    .reduce((map, team) => {
-      const tier = team.tier || "D";
-      if (!map[tier]) map[tier] = [];
-      map[tier].push(team);
-      return map;
-    }, {});
-  tierOrder.forEach((tier) => shuffleInPlace(restByTier[tier] || []));
-  const rest = tierOrder.flatMap((tier) => restByTier[tier] || []);
-  rest.forEach((team) => {
-    const candidates = groups
+  const byTier = teams.reduce((map, team) => {
+    const tier = team.tier || "D";
+    if (!map[tier]) map[tier] = [];
+    map[tier].push(team);
+    return map;
+  }, {});
+  ["S", "A", "B", "C", "D"].forEach((tier) => shuffleInPlace(byTier[tier] || []));
+  assignTeamsToGroups(groups, byTier.S || []);
+  assignTeamsToGroups(groups, byTier.A || []);
+  assignTeamsToGroups(groups, byTier.B || []);
+  assignTeamsToGroups(groups, [...(byTier.C || []), ...(byTier.D || [])]);
+  return groups.map((group, index) => ({
+    ...group,
+    id: groupIds[index],
+    name: `${groupIds[index]}组`
+  }));
+}
+
+function assignTeamsToGroups(groups, teams) {
+  const order = shuffleInPlace([...groups]);
+  teams.forEach((team, index) => {
+    const candidates = order
       .filter((group) => group.teamIds.length < 4)
       .sort((a, b) => a.teamIds.length - b.teamIds.length || Math.random() - 0.5);
-    candidates[0]?.teamIds.push(team.team_id);
+    const target = teams.length <= groups.length ? order[index % order.length] : candidates[0];
+    (target?.teamIds.length < 4 ? target : candidates[0])?.teamIds.push(team.team_id);
   });
-  return groups;
 }
 
 function shuffleInPlace(list) {

@@ -89,24 +89,52 @@ summary {
 }
 
 .intro-screen {
+  position: relative;
   display: grid;
-  place-items: center;
+  align-items: end;
+  justify-items: center;
+  min-height: 100vh;
+  overflow: hidden;
+  padding: 0 14px 24px;
+  background: #05070b;
+}
+
+.intro-cover {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center top;
+}
+
+.intro-screen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.02) 42%, rgba(0, 0, 0, 0.78) 100%);
 }
 
 .intro-copy {
-  width: min(100%, 720px);
+  position: relative;
+  z-index: 1;
+  width: min(100%, 820px);
   display: grid;
-  gap: 16px;
-  padding: 28px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: linear-gradient(135deg, rgba(39, 198, 179, 0.12), rgba(244, 124, 32, 0.12)), var(--panel);
+  gap: 10px;
+  padding: 18px 0 0;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.9);
 }
 
 .intro-copy p {
   margin: 0;
-  font-size: 18px;
-  line-height: 1.8;
+  font-size: 16px;
+  line-height: 1.65;
+  color: #fff;
+}
+
+.intro-copy .primary-btn {
+  width: min(100%, 320px);
+  margin-top: 6px;
 }
 
 .team-card p {
@@ -1107,6 +1135,11 @@ summary {
 }
 
 @media (min-width: 760px) {
+  .intro-cover {
+    object-fit: contain;
+    background: #05070b;
+  }
+
   .app-shell {
     padding: 22px;
   }
