@@ -434,6 +434,12 @@ summary {
   color: var(--text);
 }
 
+.panel-note {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .choice-card small {
   color: var(--muted);
 }

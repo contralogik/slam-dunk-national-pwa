@@ -780,16 +780,17 @@ function CoachTipCard({ tip }) {
 
 function RosterColumn({ title, team, teamState, game, state, maps, side, canCoach, onSub, onInstruction }) {
   const bench = team.players.filter((player) => !teamState.onCourt.includes(player.player_id) && !teamState.players[player.player_id]?.fouledOut);
-  const focusId = teamState.pendingSettings?.focusPlayerId || teamState.focusPlayerId;
+  const focusId = Object.prototype.hasOwnProperty.call(teamState.pendingSettings || {}, "focusPlayerId") ? teamState.pendingSettings.focusPlayerId : teamState.focusPlayerId;
   const focusName = focusId ? teamState.players[focusId]?.name : "未指定";
   const activeOffense = teamState.pendingSettings?.offense || teamState.offense;
   const activeDefense = teamState.pendingSettings?.defense || teamState.defense;
   const activeFoul = teamState.pendingSettings?.foulStrategy || teamState.foulStrategy || "正常防守";
+  const activeMastery = teamState.tacticMastery?.[activeOffense] || 0;
   return (
     <aside className="roster-column">
       <h2>{title}</h2>
       <div className="team-status-line">进攻 {activeOffense} · 防守 {activeDefense} · 犯规 {activeFoul} · 主攻 {focusName}</div>
-      <div className="team-status-line">执行 {teamState.execution} · 士气 {teamState.morale} · 平均体力 {teamState.avgStamina}</div>
+      <div className="team-status-line">执行 {teamState.execution} · 熟练 {activeMastery.toFixed(1)} · 士气 {teamState.morale} · 平均体力 {teamState.avgStamina}</div>
       {teamState.onCourt.map((playerId) => {
         const live = teamState.players[playerId];
         return (
@@ -883,8 +884,9 @@ function CoachPanel({ state, data, maps, onClose, onSub, onLiveSettings, onTalk 
   const currentOffense = pending.offense || teamState.offense;
   const currentDefense = pending.defense || teamState.defense;
   const currentFoulStrategy = pending.foulStrategy || teamState.foulStrategy || "正常防守";
-  const currentFocusId = pending.focusPlayerId || teamState.focusPlayerId;
+  const currentFocusId = Object.prototype.hasOwnProperty.call(pending, "focusPlayerId") ? pending.focusPlayerId : teamState.focusPlayerId;
   const currentFocusName = currentFocusId ? teamState.players[currentFocusId]?.name : "";
+  const talksLeft = teamState.talksLeft ?? 3;
   const tabs = ["换人", "进攻战术", "防守战术", "喊话", "犯规策略", "主攻点"];
   return (
     <div className="modal-backdrop">
@@ -898,6 +900,7 @@ function CoachPanel({ state, data, maps, onClose, onSub, onLiveSettings, onTalk 
           <span>防守：<b>{currentDefense}</b></span>
           <span>犯规：<b>{currentFoulStrategy}</b></span>
           <span>主攻：<b>{currentFocusName || "未指定"}</b></span>
+          <span>喊话：<b>{talksLeft}次</b></span>
         </div>
         <div className="tab-row">{tabs.map((item) => <button className={tab === item ? "active" : ""} key={item} onClick={() => setTab(item)}>{item}</button>)}</div>
         {tab === "换人" && (
@@ -913,11 +916,15 @@ function CoachPanel({ state, data, maps, onClose, onSub, onLiveSettings, onTalk 
             <button className="primary-btn full" disabled={!outId || !inId} onClick={() => { onSub(playerSide, outId, inId); setOutId(""); setInId(""); }}>确认换人</button>
           </div>
         )}
-        {tab === "进攻战术" && <TacticCardGrid tactics={offenseTactics} team={team} opponent={opponent} selected={currentOffense} onPick={(offense) => onLiveSettings({ offense })} />}
-        {tab === "防守战术" && <TacticCardGrid tactics={defenseTactics} team={team} opponent={opponent} selected={currentDefense} onPick={(defense) => onLiveSettings({ defense })} />}
-        {tab === "喊话" && <ChoiceGrid items={["鼓励全队", "冷静下来", "加强防守", "保护犯规球员", "提速冲击"]} onPick={onTalk} />}
+        {tab === "进攻战术" && <TacticCardGrid tactics={offenseTactics} team={team} opponent={opponent} selected={currentOffense} masteryMap={teamState.tacticMastery} onPick={(offense) => onLiveSettings({ offense })} />}
+        {tab === "防守战术" && <TacticCardGrid tactics={defenseTactics} team={team} opponent={opponent} selected={currentDefense} masteryMap={teamState.tacticMastery} onPick={(defense) => onLiveSettings({ defense })} />}
+        {tab === "喊话" && <div><p className="panel-note">本场还可喊话 {talksLeft} 次。</p><ChoiceGrid items={["鼓励全队", "冷静下来", "加强防守", "保护犯规球员", "提速冲击"]} onPick={onTalk} /></div>}
         {tab === "犯规策略" && <ChoiceGrid items={["正常防守", "保守防守", "强硬防守", "最后两分钟战术犯规"]} selected={currentFoulStrategy} onPick={(foulStrategy) => onLiveSettings({ foulStrategy })} />}
-        {tab === "主攻点" && <ChoiceGrid items={teamState.onCourt.map((id) => teamState.players[id].name)} selected={currentFocusName} onPick={(name) => {
+        {tab === "主攻点" && <ChoiceGrid items={["取消主攻点", ...teamState.onCourt.map((id) => teamState.players[id].name)]} selected={currentFocusName || "取消主攻点"} onPick={(name) => {
+          if (name === "取消主攻点") {
+            onLiveSettings({ focusPlayerId: "" });
+            return;
+          }
           const player = Object.values(teamState.players).find((item) => item.name === name);
           if (player) onLiveSettings({ focusPlayerId: player.player_id });
         }} />}
@@ -927,15 +934,16 @@ function CoachPanel({ state, data, maps, onClose, onSub, onLiveSettings, onTalk 
   );
 }
 
-function TacticCardGrid({ tactics, team, opponent, selected, onPick }) {
+function TacticCardGrid({ tactics, team, opponent, selected, masteryMap, onPick }) {
   return (
     <div className="tactic-card-grid">
       {tactics.map((tactic) => {
         const advice = getTacticAdvice(team, opponent, tactic);
+        const mastery = masteryMap?.[tactic.name] || 0;
         return (
           <button className={`choice-card tactic-choice-card ${selected === tactic.name ? "selected" : ""}`} key={tactic.tactic_id} onClick={() => onPick(tactic.name)}>
             <strong>{tactic.name}</strong>
-            <small>契合度 {advice.fit} · 推荐 {advice.recommendation}</small>
+            <small>契合度 {advice.fit} · 熟练 {mastery.toFixed(1)} · 推荐 {advice.recommendation}</small>
             <small>体力消耗 {advice.staminaCost} · 失误风险 {advice.turnoverRisk}</small>
             <small>适合 {tactic.best_for}</small>
             <small>克制 {tactic.counters} · 风险 {tactic.countered_by}</small>
@@ -1171,6 +1179,7 @@ function PlayerCard({ player, team, state, maps, game, live, context, onAction, 
 
 function PlayerDetail({ player, team, state, maps, game, live, result, context }) {
   const totals = state ? getPlayerTotal(state, player.player_id) : { games: 0, stats: emptyStats() };
+  const averages = averageStats(totals.stats, totals.games);
   const currentStats = game ? getGamePlayerStats(game, player.player_id) : result ? getGamePlayerStats(result, player.player_id) : emptyStats();
   const skills = (player.skill_ids || []).map((id) => maps.skillsById[id]).filter(Boolean);
   return (
@@ -1201,6 +1210,7 @@ function PlayerDetail({ player, team, state, maps, game, live, result, context }
         <span>本场 <b>{formatStats(currentStats)}</b></span>
         <span>命中 <b>三分{currentStats.threeMade}/{currentStats.threeAtt} · 罚球{currentStats.ftMade}/{currentStats.ftAtt} · 技能{currentStats.skillTriggers}</b></span>
         <span>赛事累计 <b>{formatStats(totals.stats)} · {totals.games}场</b></span>
+        <span>赛事场均 <b>{formatStats(averages)}</b></span>
       </div>
     </div>
   );
@@ -1249,6 +1259,15 @@ function TeamMiniStats({ label, stats }) {
 
 function avg(value, games) {
   return games ? (value / games).toFixed(1) : "0.0";
+}
+
+function averageStats(stats, games) {
+  const base = emptyStats();
+  if (!games) return base;
+  Object.keys(base).forEach((key) => {
+    base[key] = Number(((stats?.[key] || 0) / games).toFixed(1));
+  });
+  return base;
 }
 
 function formatStats(stats) {

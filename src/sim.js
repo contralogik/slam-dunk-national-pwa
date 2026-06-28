@@ -117,17 +117,7 @@ export function buildLineup(team) {
 }
 
 export function createTournamentState(teams, selectedTeamId) {
-  const groupSeeds = [
-    ["SAN", "DAI", "TAK", "JOB"],
-    ["AIW", "HAK", "SOW", "JOS"],
-    ["KAI", "RYO", "JNG", "HOK"],
-    ["MEI", "SHO", "TOY", "SHY"]
-  ];
-  const groups = groupSeeds.map((teamIds, index) => ({
-    id: ["A", "B", "C", "D"][index],
-    name: `${["A", "B", "C", "D"][index]}组`,
-    teamIds
-  }));
+  const groups = buildTournamentGroups(teams);
   const standings = {};
   teams.forEach((team) => {
     standings[team.team_id] = {
@@ -176,6 +166,42 @@ export function createTournamentState(teams, selectedTeamId) {
     ending: null,
     createdAt: Date.now()
   }, teams);
+}
+
+function buildTournamentGroups(teams) {
+  const groupIds = ["A", "B", "C", "D"];
+  const seedIds = ["SAN", "AIW", "KAI", "MEI"];
+  const groups = seedIds.map((teamId, index) => ({
+    id: groupIds[index],
+    name: `${groupIds[index]}组`,
+    teamIds: [teamId]
+  }));
+  const tierOrder = ["S", "A", "B", "C", "D"];
+  const restByTier = teams
+    .filter((team) => !seedIds.includes(team.team_id))
+    .reduce((map, team) => {
+      const tier = team.tier || "D";
+      if (!map[tier]) map[tier] = [];
+      map[tier].push(team);
+      return map;
+    }, {});
+  tierOrder.forEach((tier) => shuffleInPlace(restByTier[tier] || []));
+  const rest = tierOrder.flatMap((tier) => restByTier[tier] || []);
+  rest.forEach((team) => {
+    const candidates = groups
+      .filter((group) => group.teamIds.length < 4)
+      .sort((a, b) => a.teamIds.length - b.teamIds.length || Math.random() - 0.5);
+    candidates[0]?.teamIds.push(team.team_id);
+  });
+  return groups;
+}
+
+function shuffleInPlace(list) {
+  for (let index = list.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(Math.random() * (index + 1));
+    [list[index], list[swapIndex]] = [list[swapIndex], list[index]];
+  }
+  return list;
 }
 
 function buildGroupSchedule(groups) {
@@ -393,6 +419,7 @@ function defaultLineup(team) {
 
 function createTeamGameState(team, settings) {
   const players = {};
+  const initialOffense = settings.offense || team.main_offense || "均衡进攻";
   team.players.forEach((player) => {
     players[player.player_id] = {
       ...player,
@@ -406,10 +433,12 @@ function createTeamGameState(team, settings) {
   });
   return {
     teamId: team.team_id,
-    offense: settings.offense || team.main_offense || "均衡进攻",
+    offense: initialOffense,
     backup: settings.backup || team.backup_offense || "耐心传导",
     defense: settings.defense || team.main_defense || "人盯人压迫",
     focusOpponentId: settings.focusOpponentId || "",
+    focusPlayerId: settings.focusPlayerId || "",
+    foulStrategy: settings.foulStrategy || "正常防守",
     onCourt: settings.starters?.length === 5 ? settings.starters : buildLineup(team),
     players,
     morale: 70,
@@ -422,6 +451,9 @@ function createTeamGameState(team, settings) {
     reboundsByQuarter: [0, 0, 0, 0],
     threesByQuarter: [0, 0, 0, 0],
     tacticUse: {},
+    tacticMastery: { [initialOffense]: 1 },
+    talksLeft: 3,
+    aiAdjustments: 0,
     instructions: {},
     pendingSettings: {}
   };
@@ -449,8 +481,8 @@ export function simulateSegment(gameState, commentary) {
   handleTacticalFouls(game, commentary);
   updateStamina(game.homeState);
   updateStamina(game.awayState);
-  autoCoach(game.homeState);
-  autoCoach(game.awayState);
+  autoCoach(game.homeState, game.awayState, game.homeId !== game.selectedTeamId, game);
+  autoCoach(game.awayState, game.homeState, game.awayId !== game.selectedTeamId, game);
   syncStats(game.homeState, game);
   syncStats(game.awayState, game);
   updateFeedback(game);
@@ -773,6 +805,12 @@ export function applyLiveSettings(gameState, selectedTeamId, patch) {
 export function teamTalk(gameState, selectedTeamId, mode = "鼓励全队") {
   const game = clone(gameState);
   const state = game.homeId === selectedTeamId ? game.homeState : game.awayState;
+  state.talksLeft = state.talksLeft ?? 3;
+  if (state.talksLeft <= 0) {
+    game.feedback = "本场喊话次数已经用完，请通过换人和战术调整改变比赛。";
+    addLog(game, "coach", "本场喊话次数已经用完，教练组保留最后的战术布置。");
+    return game;
+  }
   const profiles = {
     鼓励全队: { morale: 5, execution: 1, text: "教练鼓励全队，场上球员士气小幅提升。" },
     冷静下来: { morale: 1, execution: 5, text: "教练要求冷静处理球，失误风险下降但节奏放慢。" },
@@ -781,6 +819,7 @@ export function teamTalk(gameState, selectedTeamId, mode = "鼓励全队") {
     提速冲击: { morale: 4, execution: 2, text: "教练要求提速冲击，快攻概率上升但体力消耗增加。" }
   };
   const profile = profiles[mode] || profiles.鼓励全队;
+  state.talksLeft -= 1;
   state.morale = clamp(state.morale + profile.morale, 35, 100);
   state.execution = clamp(state.execution + profile.execution, 35, 100);
   state.onCourt.forEach((id) => {
@@ -831,10 +870,15 @@ function updateExecution(state, opponent) {
   const staminaAvg = average(players.map((player) => player.staminaNow));
   const counter = (DEFENSE_COUNTERS[opponent.defense] || []).includes(state.offense) ? 8 : 0;
   const repeat = state.tacticUse[state.offense] || 0;
+  if (!state.tacticMastery) state.tacticMastery = {};
+  const mastery = state.tacticMastery[state.offense] || 0;
+  const masteryBonus = Math.min(8, mastery * 1.15);
   state.avgStamina = Math.round(staminaAvg);
-  state.execution = Math.round(clamp(attrAvg * 0.72 + staminaAvg * 0.14 + state.morale * 0.14 - counter - (repeat >= 4 ? 5 : repeat >= 3 ? 2 : 0) - opponent.adaptation * 0.08, 42, 96));
+  state.execution = Math.round(clamp(attrAvg * 0.72 + staminaAvg * 0.14 + state.morale * 0.14 + masteryBonus - counter - (repeat >= 4 ? 5 : repeat >= 3 ? 2 : 0) - opponent.adaptation * 0.08, 42, 96));
   state.adaptation = Math.round(clamp(state.adaptation + (repeat >= 2 ? 3 : 1), 0, 85));
   state.tacticUse[state.offense] = repeat + 1;
+  state.tacticMastery[state.offense] = Math.min(8, mastery + 0.45);
+  state.tacticMastery[state.defense] = Math.min(8, (state.tacticMastery[state.defense] || 0) + 0.25);
 }
 
 function updateStamina(state) {
@@ -867,12 +911,52 @@ function quarterRest(state, recovery = 6) {
   });
 }
 
-function autoCoach(state) {
+function autoCoach(state, opponent, isAi, game) {
   state.onCourt.forEach((id) => {
     const player = state.players[id];
     if ((player.fouls >= 4 || player.staminaNow < 32) && (!player.is_featured || Math.random() < 0.45)) substitute(state, id);
   });
   if (state.avgStamina < 45 && ["高速跑轰", "全场紧逼"].includes(state.offense)) state.offense = state.backup || "耐心传导";
+  if (!isAi || !game) return;
+  state.aiAdjustments = state.aiAdjustments || 0;
+  if (state.aiAdjustments >= 3) return;
+  const ownScore = game.homeState === state ? game.homeScore : game.awayScore;
+  const oppScore = game.homeState === state ? game.awayScore : game.homeScore;
+  const losingBy = oppScore - ownScore;
+  const scheduledWindow = [8, 18, 30].includes(game.node);
+  const underPressure = losingBy >= 7 || state.execution < 60 || opponent.execution >= 82;
+  if (!scheduledWindow && !underPressure) return;
+  let nextOffense = pickAiOffense(state, losingBy);
+  if (scheduledWindow && nextOffense === state.offense) nextOffense = rotateAiOffense(state);
+  const nextDefense = counterDefenseFor(opponent.offense, state.defense);
+  const changed = nextOffense !== state.offense || nextDefense !== state.defense;
+  if (!changed) return;
+  const oldOffense = state.offense;
+  const oldDefense = state.defense;
+  state.offense = nextOffense;
+  state.defense = nextDefense;
+  state.aiAdjustments += 1;
+  addLog(game, "coach", `${state.teamId}教练调整：进攻 ${oldOffense}→${state.offense}，防守 ${oldDefense}→${state.defense}。`);
+}
+
+function pickAiOffense(state, losingBy) {
+  if (state.avgStamina < 52) return state.backup || "耐心传导";
+  if (losingBy >= 10) {
+    const hasCore = state.onCourt.some((id) => isCorePlayer(state.players[id]));
+    return hasCore ? "王牌单打" : state.backup || "外线炮轰";
+  }
+  if (state.execution < 60) return state.backup || "均衡进攻";
+  return state.offense;
+}
+
+function rotateAiOffense(state) {
+  const options = [state.backup, "王牌单打", "外线炮轰", "耐心传导", "均衡进攻"].filter(Boolean);
+  return options.find((name) => name !== state.offense) || state.offense;
+}
+
+function counterDefenseFor(offenseName, currentDefense) {
+  const entry = Object.entries(DEFENSE_COUNTERS).find(([, counters]) => counters.includes(offenseName));
+  return entry?.[0] || currentDefense;
 }
 
 function applyPending(state) {
@@ -880,8 +964,8 @@ function applyPending(state) {
   if (state.pendingSettings.offense) state.offense = state.pendingSettings.offense;
   if (state.pendingSettings.backup) state.backup = state.pendingSettings.backup;
   if (state.pendingSettings.defense) state.defense = state.pendingSettings.defense;
-  if (state.pendingSettings.focusOpponentId) state.focusOpponentId = state.pendingSettings.focusOpponentId;
-  if (state.pendingSettings.focusPlayerId) state.focusPlayerId = state.pendingSettings.focusPlayerId;
+  if (Object.prototype.hasOwnProperty.call(state.pendingSettings, "focusOpponentId")) state.focusOpponentId = state.pendingSettings.focusOpponentId || "";
+  if (Object.prototype.hasOwnProperty.call(state.pendingSettings, "focusPlayerId")) state.focusPlayerId = state.pendingSettings.focusPlayerId || "";
   if (state.pendingSettings.foulStrategy) state.foulStrategy = state.pendingSettings.foulStrategy;
   state.pendingSettings = {};
 }
